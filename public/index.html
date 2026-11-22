@@ -276,9 +276,9 @@
       shieldOn(active ? leftMsg() : 'رجّع للصفحة عشان تكمّل مراجعة إجاباتك.');
     }
     function back() { if (!away) return; away = false; if (active) report('back'); }
+    // بيتحسب خروج بس لما الصفحة تختفي فعلًا (قفلها، أو فتح تطبيق/تاب تاني).
+    // نزول ستارة الإشعارات أو تعلية الصوت مش بيخفي الصفحة، فمش بيتحسبوا.
     document.addEventListener('visibilitychange', () => { if (document.hidden) left(); else back(); });
-    window.addEventListener('blur', () => { if (!document.hidden) left(); });
-    window.addEventListener('focus', back);
     let lastShot = 0;
     function shot() {
       const now = Date.now();

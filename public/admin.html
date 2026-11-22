@@ -290,7 +290,7 @@
               <tbody id="resRows"></tbody>
             </table>
           </div>
-          <p class="tiny">اضغط على اسم الطالب عشان تشوف إجاباته. "افتح تاني" بيرجّعه للامتحان بإجاباته القديمة ووقت إضافي، و"مسح" بيخليه يدخل من الأول.</p>
+          <p class="tiny">اضغط على اسم الطالب عشان تشوف إجاباته. "↩ رجّعه" بيرجّعه للامتحان بإجاباته القديمة، بنفس الوقت اللي كان فاضله أو بوقت تحدده، و"مسح" بيخليه يدخل من الأول.</p>
         </div>
       </div>
     </section>
@@ -310,6 +310,26 @@
       <div class="row"><button id="impAll" class="ghost sm">اختار الكل</button><button id="impNone" class="ghost sm">شيل الاختيار</button></div>
       <div class="row"><button id="impCancel" class="ghost">إلغاء</button><button id="impGo">ضيف المحدد</button></div>
     </div>
+  </div>
+</div>
+<!-- نافذة: رجّع الطالب للامتحان -->
+<div id="reopenModal" class="modal hidden">
+  <div class="box" style="width:min(480px,100%)">
+    <div class="mh"><b>↩ رجّع الطالب للامتحان</b></div>
+    <div class="mb">
+      <p style="margin-top:0"><b id="roName"></b> <span class="muted" id="roExam"></span></p>
+      <p class="tiny" id="roNotes"></p>
+      <p class="muted" style="font-size:14px">هيرجع للامتحان بإجاباته القديمة، وعدّاد الخروج هيبدأ من الصفر. صفحته هترجع للامتحان لوحدها خلال ثواني.</p>
+      <button id="roRemaining" class="okb" style="width:100%;margin-bottom:10px"></button>
+      <div class="row" style="justify-content:center">
+        <span>أو وقت تحدده انت:</span>
+        <input id="roMin" type="number" min="1" max="180" value="5" style="width:80px">
+        <span>دقيقة</span>
+        <button id="roCustom">رجّعه</button>
+      </div>
+      <div id="roErr" class="err" style="margin-top:8px"></div>
+    </div>
+    <div class="mf row" style="justify-content:flex-end"><button id="roCancel" class="ghost">إلغاء</button></div>
   </div>
 </div>
 <input id="filePick" type="file" accept="image/*" class="hidden">
@@ -409,6 +429,11 @@
       body.appendChild(el('b', '', ev.name || '—'));
       body.appendChild(document.createTextNode(' ' + label + (ev.detail ? ' — ' + ev.detail : '')));
       if (ev.exam_title) body.appendChild(el('div', 'ex', ev.exam_title));
+      if (ev.type === 'submit' && ev.token && /تلقائي/.test(ev.detail || '')) {
+        const rb = el('button', 'okb sm', '↩ رجّعه للامتحان'); rb.style.marginTop = '4px';
+        rb.onclick = () => openReopen(ev.token);
+        body.appendChild(rb);
+      }
       row.appendChild(body);
       row.appendChild(el('span', 'tm', new Date(ev.created_at).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit', second: '2-digit' })));
       feed.prepend(row);
@@ -875,7 +900,7 @@
       tr.appendChild(el('td', '', (r.duration_min ?? '') + ' د'));
       tr.appendChild(el('td', 'tiny', r.notes || ''));
       const act = el('td'); const row = el('div', 'row');
-      const re = el('button', 'okb sm', 'افتح تاني'); re.onclick = () => reopen(r);
+      const re = el('button', 'okb sm', '↩ رجّعه'); re.onclick = () => reopen(r);
       const dl = el('button', 'ghost sm', 'مسح'); dl.onclick = () => delSession(r);
       row.append(re, dl); act.appendChild(row); tr.appendChild(act);
       const det = el('tr', 'hidden'); const td = el('td', 'log', r.answer_log); td.colSpan = 7; det.appendChild(td);
@@ -883,11 +908,38 @@
       tb.append(tr, det);
     });
   }
-  async function reopen(r) {
-    const m = parseInt(prompt('هيتفتحله الامتحان تاني بإجاباته القديمة. كام دقيقة؟', '5'), 10);
-    if (!m) return;
-    try { await call('addTime', { token: r.token, minutes: m }); toast('🔓 اتفتح لـ ' + r.name + ' ' + m + ' دقيقة'); await loadResults(); await refreshLive(); } catch (e) { fail(e); }
+  // رجّع الطالب للامتحان: بالوقت اللي كان فاضله، أو بوقت تحدده
+  let roToken = null;
+  const fmtDur = ms => { const s = Math.round(ms / 1000), m = Math.floor(s / 60), r = s % 60; return (m ? m + ' دقيقة' : '') + (m && r ? ' و ' : '') + (r ? r + ' ثانية' : '') || '0 ثانية'; };
+  async function openReopen(token) {
+    try {
+      const d = await call('sessionInfo', { token });
+      roToken = token;
+      $('roName').textContent = d.name;
+      $('roExam').textContent = '— ' + d.examTitle;
+      $('roNotes').textContent = d.submitted ? (d.notes || 'سلّم الامتحان') : 'لسه بيمتحن دلوقتي';
+      $('roErr').textContent = '';
+      const can = d.submitted && d.remainingMs >= 15000;
+      $('roRemaining').classList.toggle('hidden', !d.submitted);
+      $('roRemaining').disabled = !can;
+      $('roRemaining').textContent = can ? '⏱ بنفس الوقت اللي كان فاضله (' + fmtDur(d.remainingMs) + ')' : 'مكانش فاضله وقت — حدد وقت تحت';
+      $('roCustom').textContent = d.submitted ? 'رجّعه' : 'زوّد الوقت';
+      $('reopenModal').classList.remove('hidden');
+    } catch (e) { fail(e); }
   }
+  async function doReopen(body) {
+    try {
+      await call('addTime', Object.assign({ token: roToken }, body));
+      $('reopenModal').classList.add('hidden');
+      toast('↩ ' + $('roName').textContent + ' رجع للامتحان');
+      await refreshLive();
+      if (tab === 'exam' && etab === 'results') await loadResults();
+    } catch (e) { $('roErr').textContent = e.message; }
+  }
+  $('roRemaining').onclick = () => doReopen({ mode: 'remaining' });
+  $('roCustom').onclick = () => doReopen({ minutes: parseInt($('roMin').value, 10) || 5 });
+  $('roCancel').onclick = () => $('reopenModal').classList.add('hidden');
+  const reopen = r => openReopen(r.token);
   async function delSession(r) {
     if (!confirm('مسح ' + r.name + ' ونتيجته؟ هيقدر يدخل الامتحان ده من الأول بنفس الاسم.')) return;
     try { await call('deleteSession', { token: r.token }); await loadResults(); } catch (e) { fail(e); }

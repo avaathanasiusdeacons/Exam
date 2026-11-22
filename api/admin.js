@@ -251,21 +251,43 @@ const actions = {
     };
   },
 
-  // وقت إضافي: لو لسه بيمتحن بيتزوّد على وقته، ولو كان سلّم بيتفتحله تاني بإجاباته القديمة
-  async addTime({ token, minutes }) {
+  // الوقت اللي كان فاضل للطالب لحظة ما امتحانه اتسلّم
+  async sessionInfo({ token }) {
+    const sess = await sessionOrFail(token);
+    const e = await examOrFail(sess.exam_id);
+    const end = endsAtOf(sess, e);
+    const at = sess.submitted_at ? new Date(sess.submitted_at).getTime() : Date.now();
+    return { name: sess.name, examTitle: e.title, submitted: !!sess.submitted_at, notes: sess.notes || '',
+             leaves: sess.leaves || 0, remainingMs: Math.max(0, end - at) };
+  },
+
+  // وقت إضافي / إرجاع للامتحان:
+  //  - لو لسه بيمتحن: الدقايق بتتزوّد على وقته
+  //  - لو كان سلّم (أو اتسلّم لوحده): بيرجع الامتحان بإجاباته القديمة
+  //    mode "remaining" = بنفس الوقت اللي كان فاضله، غير كده = عدد الدقايق اللي انت تحدده
+  async addTime({ token, minutes, mode }) {
     const sess = await sessionOrFail(token);
     const e = await examOrFail(sess.exam_id);
     if (e.status !== 'published') throw new UserError('الامتحان ده مش منشور. انشره الأول عشان الطالب يقدر يكمّل.');
-    const add = toInt(minutes, 1, 180, 5) * 60000;
     const now = Date.now();
     if (sess.submitted_at) {
+      let add;
+      if (mode === 'remaining') {
+        add = Math.max(0, endsAtOf(sess, e) - new Date(sess.submitted_at).getTime());
+        if (add < 15000) throw new UserError('مكانش فاضله وقت تقريبًا. حدد عدد دقايق بنفسك.');
+      } else {
+        add = toInt(minutes, 1, 180, 5) * 60000;
+      }
       await db('sessions?token=eq.' + enc(sess.token), {
         method: 'PATCH',
         body: { submitted_at: null, score: null, total: null, duration_min: null, notes: null, answer_log: null,
                 leaves: 0, deadline: new Date(now + add).toISOString() }
       });
-      await logEvent(sess, 'reopen', (add / 60000) + ' دقيقة' + (sess.leaves ? ' (كان خرج ' + sess.leaves + ' مرة)' : ''));
+      const mins = Math.floor(add / 60000), secs = Math.round((add % 60000) / 1000);
+      await logEvent(sess, 'reopen', (mode === 'remaining' ? 'بالوقت اللي كان فاضله: ' : '') + mins + ' د' + (secs ? ' ' + secs + ' ث' : '') +
+        (sess.leaves ? ' (كان خرج ' + sess.leaves + ' مرة)' : ''));
     } else {
+      const add = toInt(minutes, 1, 180, 5) * 60000;
       const base = Math.max(endsAtOf(sess, e), now);
       await db('sessions?token=eq.' + enc(sess.token), { method: 'PATCH', body: { deadline: new Date(base + add).toISOString() } });
       await logEvent(sess, 'extra', 'زيادة ' + (add / 60000) + ' دقيقة');

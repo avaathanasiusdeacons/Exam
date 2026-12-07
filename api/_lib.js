@@ -230,7 +230,7 @@ function handler(fn) {
       const out = await fn(body || {}, req);
       res.status(200).json(out === undefined ? null : out);
     } catch (e) {
-      if (e instanceof UserError) { res.status(400).json({ error: e.message }); return; }
+      if (e instanceof UserError) { res.status(400).json(Object.assign({ error: e.message }, e.notYet ? { notYet: true } : {})); return; }
       console.error(e);
       res.status(500).json({ error: 'حصل خطأ في السيرفر. افتح /api/health عشان تعرف السبب.' });
     }

@@ -99,6 +99,9 @@
   .toast { position:fixed; top:70px; left:50%; transform:translateX(-50%); background:var(--maroon); color:var(--gold-2);
            padding:12px 22px; border-radius:30px; z-index:60; font-weight:700; box-shadow:0 6px 20px rgba(0,0,0,.25); animation:tin .3s; }
   @keyframes tin { from { opacity:0; transform:translate(-50%,-10px); } }
+  .countdown { font-size:54px; font-weight:800; color:var(--maroon); direction:ltr; font-variant-numeric:tabular-nums; letter-spacing:2px; margin:6px 0 4px; }
+  .countdown.go { color:var(--ok); }
+  .cd { direction:ltr; unicode-bidi:isolate; font-variant-numeric:tabular-nums; font-weight:700; color:var(--maroon); }
   /* قايمة الامتحانات */
   .hello { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
   .exam-item { display:flex; align-items:center; gap:12px; justify-content:space-between; padding:14px; border:1.5px solid var(--line);
@@ -158,6 +161,20 @@
       • العدّاد بيبدأ أول ما تضغط <b>ابدأ</b>، ولما الوقت يخلص الامتحان بيتسلّم لوحده.<br>
       • <b>ممنوع</b> الخروج من الصفحة أو تصويرها: المدرس بيوصله إشعار فورًا، ولو كررت الخروج الامتحان بيتسلّم لوحده.
     </div>
+  </section>
+
+  <!-- 2ب) مستني ميعاد الامتحان -->
+  <section id="waitScreen" class="card head center hidden">
+    <h2 id="waitTitle"></h2>
+    <p class="muted">الامتحان هيفتح بعد</p>
+    <div class="countdown" id="waitCount">00:00:00</div>
+    <p class="muted" id="waitWhen"></p>
+    <div class="rules" style="text-align:right">
+      • <b>متقفلش الصفحة.</b> أول ما الميعاد ييجي، الامتحان هيفتح لوحده ويبدأ العدّاد.<br>
+      • جهّز نفسك: الامتحان مدته <b id="waitMinutes"></b> دقيقة.
+    </div>
+    <div id="waitErr" class="err"></div>
+    <button id="waitBack" class="ghost sm">⬅ الامتحانات</button>
   </section>
 
   <!-- 3) الامتحان -->
@@ -222,7 +239,7 @@
     } catch (e) { throw new Error('مفيش اتصال بالإنترنت، حاول تاني.'); }
     let data = null;
     try { data = await r.json(); } catch (e) {}
-    if (!r.ok) throw new Error((data && data.error) || 'حصل خطأ، حاول تاني.');
+    if (!r.ok) { const err = new Error((data && data.error) || 'حصل خطأ، حاول تاني.'); err.data = data; throw err; }
     return data;
   }
   const DEMO_Q = [
@@ -313,7 +330,7 @@
   })();
 
   /* ---------- الشاشات ---------- */
-  const SCREENS = ['nameScreen', 'listScreen', 'examScreen', 'doneScreen'];
+  const SCREENS = ['nameScreen', 'listScreen', 'waitScreen', 'examScreen', 'doneScreen'];
   function show(screen) {
     SCREENS.forEach(id => $(id).classList.toggle('hidden', id !== screen));
     if (screen !== 'doneScreen') $('reviewScreen').classList.add('hidden');
@@ -321,6 +338,8 @@
     $('submitBar').classList.toggle('hidden', screen !== 'examScreen');
     document.body.classList.toggle('in-exam', screen === 'examScreen' || screen === 'doneScreen');
     if (screen === 'nameScreen' || screen === 'listScreen') { $('brandTitle').textContent = 'الامتحانات'; document.title = 'الامتحانات'; }
+    if (screen !== 'waitScreen') clearInterval(waitTimer);
+    if (screen !== 'listScreen') clearInterval(listTimer);
     window.scrollTo(0, 0);
   }
   function toast(msg) {
@@ -374,6 +393,17 @@
   };
   $('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('nameBtn').click(); });
 
+  /* ---------- ميعاد الفتح: عدّاد تنازلي بتوقيت السيرفر ---------- */
+  let listTimer = null, waitTimer = null, srvOffset = 0;
+  const srvNow = () => Date.now() + srvOffset;
+  function fmtCount(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+    const p = n => String(n).padStart(2, '0');
+    return (d ? d + ' يوم  ' : '') + p(hh) + ':' + p(mm) + ':' + p(ss);
+  }
+  const fmtWhen = t => new Date(t).toLocaleString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+
   async function openList() {
     const name = store.get(K_NAME);
     if (!name) return show('nameScreen');
@@ -383,10 +413,12 @@
     box.innerHTML = '<p class="muted center">جاري التحميل...</p>';
     $('listErr').textContent = '';
     try {
-      const { exams } = await api('listExams');
+      const { exams, serverNow } = await api('listExams');
+      if (serverNow) srvOffset = serverNow - Date.now();
       box.innerHTML = '';
       if (!exams.length) { box.appendChild(el('p', 'muted center', 'مفيش امتحانات متاحة دلوقتي.')); return; }
       const tokens = getTokens();
+      const waiting = [];
       exams.forEach(x => {
         const mine = tokens[x.id];
         const item = el('div', 'exam-item');
@@ -395,13 +427,69 @@
         info.appendChild(el('div', 'meta', '⏱ ' + x.minutes + ' دقيقة • ' + x.count + ' سؤال'));
         if (mine && mine.done) info.appendChild(el('span', 'tag-done', '✔ سلّمته'));
         item.appendChild(info);
-        const b = el('button', mine && mine.done ? 'ghost' : '', mine ? (mine.done ? 'نتيجتك' : 'كمّل') : 'ابدأ');
-        b.onclick = () => enterExam(x, mine, b);
+        const later = !mine && x.opensAt && x.opensAt > srvNow();
+        const b = el('button', mine && mine.done ? 'ghost' : '', mine ? (mine.done ? 'نتيجتك' : 'كمّل') : later ? '⏳ ادخل واستنى' : 'ابدأ');
+        if (later) {
+          const m = el('div', 'meta'); m.appendChild(document.createTextNode('⏰ يفتح بعد ')); const cd = el('span', 'cd', fmtCount(x.opensAt - srvNow())); m.appendChild(cd);
+          info.appendChild(m);
+          waiting.push({ x, cd, b });
+          b.onclick = () => openWait(x);
+        } else b.onclick = () => enterExam(x, mine, b);
         item.appendChild(b);
         box.appendChild(item);
       });
+      clearInterval(listTimer);
+      if (waiting.length) listTimer = setInterval(() => {
+        waiting.forEach(w => {
+          const left = w.x.opensAt - srvNow();
+          w.cd.textContent = fmtCount(left);
+          if (left <= 0 && !w.opened) { w.opened = true; w.cd.parentNode.textContent = '🟢 الامتحان فتح'; w.b.textContent = 'ابدأ'; w.b.onclick = () => enterExam(w.x, null, w.b); }
+        });
+      }, 500);
     } catch (e) { box.innerHTML = ''; $('listErr').textContent = e.message; }
   }
+
+  // شاشة الانتظار: عدّاد لحد الميعاد، وبعدين الامتحان بيبدأ لوحده
+  function openWait(x) {
+    show('waitScreen');
+    $('waitTitle').textContent = x.title;
+    $('brandTitle').textContent = x.title;
+    $('waitWhen').textContent = 'الميعاد: ' + fmtWhen(x.opensAt);
+    $('waitMinutes').textContent = x.minutes;
+    $('waitErr').textContent = '';
+    $('waitCount').classList.remove('go');
+    let started = false;
+    const tickWait = () => {
+      const left = x.opensAt - srvNow();
+      $('waitCount').textContent = fmtCount(left);
+      if (left <= 0 && !started) {
+        started = true;
+        clearInterval(waitTimer);
+        $('waitCount').textContent = 'يلا بينا! 🚀';
+        $('waitCount').classList.add('go');
+        // تأخير صغير عشوائي عشان الطلبة كلهم ما يدخلوش في نفس اللحظة بالظبط
+        setTimeout(() => startWhenOpen(x, 0), 300 + Math.random() * 2200);
+      }
+    };
+    clearInterval(waitTimer);
+    tickWait();
+    waitTimer = setInterval(tickWait, 250);
+  }
+  async function startWhenOpen(x, attempt) {
+    try {
+      const d = await api('startExam', x.id, store.get(K_NAME));
+      setToken(x.id, { token: d.token, done: false });
+      begin(d);
+    } catch (e) {
+      if ($('waitScreen').classList.contains('hidden')) return;
+      if ((e.data && e.data.notYet) || /اتصال/.test(e.message)) {
+        if (attempt < 30) return setTimeout(() => startWhenOpen(x, attempt + 1), 1500 + Math.random() * 1500);   // ساعة الجهاز مش مظبوطة أو النت بطيء
+      }
+      $('waitErr').textContent = e.message;
+      $('waitCount').textContent = '—';
+    }
+  }
+  $('waitBack').onclick = () => openList();
 
   async function enterExam(x, mine, btn) {
     btn.disabled = true;
@@ -414,7 +502,10 @@
       const d = await api('startExam', x.id, store.get(K_NAME));
       setToken(x.id, { token: d.token, done: false });
       begin(d);
-    } catch (e) { $('listErr').textContent = e.message; }
+    } catch (e) {
+      if (e.data && e.data.notYet && x.opensAt) return openWait(x);
+      $('listErr').textContent = e.message;
+    }
     finally { btn.disabled = false; }
   }
 

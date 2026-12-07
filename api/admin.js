@@ -28,7 +28,7 @@ async function sessionOrFail(token) {
   return s;
 }
 
-const EXAM_FIELDS = ['title', 'status', 'minutes', 'grace_seconds', 'max_leaves', 'show_score', 'show_review', 'review_show_correct', 'shuffle'];
+const EXAM_FIELDS = ['title', 'status', 'minutes', 'grace_seconds', 'max_leaves', 'show_score', 'show_review', 'review_show_correct', 'shuffle', 'opens_at'];
 function cleanExam(x) {
   const out = {};
   if ('title' in x) out.title = str(x.title, 150).trim() || 'امتحان جديد';
@@ -37,6 +37,14 @@ function cleanExam(x) {
   if ('grace_seconds' in x) out.grace_seconds = toInt(x.grace_seconds, 0, 600, 20);
   if ('max_leaves' in x) out.max_leaves = toInt(x.max_leaves, 0, 100, 3);
   ['show_score', 'show_review', 'review_show_correct', 'shuffle'].forEach(k => { if (k in x) out[k] = !!x[k]; });
+  if ('opens_at' in x) {
+    if (!x.opens_at) out.opens_at = null;
+    else {
+      const t = new Date(x.opens_at);
+      if (isNaN(t.getTime())) throw new UserError('ميعاد الفتح مش مظبوط.');
+      out.opens_at = t.toISOString();
+    }
+  }
   return out;
 }
 
@@ -75,7 +83,7 @@ const actions = {
     const sinceId = toInt(since, 0, Number.MAX_SAFE_INTEGER, 0);
     const today = new Date(); today.setUTCHours(0, 0, 0, 0);
     let [exams, events, active, doneToday] = await Promise.all([
-      db('exams?select=id,title,status,minutes,grace_seconds,max_leaves,show_score,show_review,review_show_correct,shuffle'),
+      db('exams?select=id,title,status,minutes,grace_seconds,max_leaves,show_score,show_review,review_show_correct,shuffle,opens_at'),
       db('events?id=gt.' + sinceId + '&select=*&order=id.desc&limit=100'),
       db('sessions?submitted_at=is.null&select=token,name,exam_id,started_at,deadline,last_seen,leaves,shots,answers&order=started_at.desc&limit=500'),
       db('sessions?submitted_at=gte.' + enc(today.toISOString()) + '&select=token')
@@ -97,7 +105,7 @@ const actions = {
     active = active.filter(x => !stale.includes(x));
     return {
       serverNow: now,
-      exams: exams.map(e => ({ id: e.id, title: e.title, status: e.status })),
+      exams: exams.map(e => ({ id: e.id, title: e.title, status: e.status, opens_at: e.opens_at })),
       events: events.map(ev => Object.assign(ev, { exam_title: byId[ev.exam_id] ? byId[ev.exam_id].title : '' })),
       active: active.map(x => ({
         token: x.token, name: x.name, exam_id: x.exam_id, exam_title: byId[x.exam_id].title,

@@ -131,6 +131,9 @@
   .pick input { width:20px; height:20px; accent-color:var(--maroon); margin-top:4px; }
   .pick.on { border-color:var(--maroon); background:#fbf3e6; }
   .tiny { font-size:12px; color:var(--muted); }
+  .tag-new { background:#fff3cd; color:#8a5a00; border-radius:20px; padding:1px 9px; font-size:12px; font-weight:700; }
+  #saveAll.pulse { box-shadow:0 0 0 0 rgba(46,125,50,.5); animation:pulseg 1.6s infinite; }
+  @keyframes pulseg { 70% { box-shadow:0 0 0 10px rgba(46,125,50,0); } 100% { box-shadow:0 0 0 0 rgba(46,125,50,0); } }
   .pick .opt { display:inline-block; border:1px solid var(--line); border-radius:6px; padding:0 6px; background:#fff; }
   .pick .opt.ok { border-color:#9bc99e; background:#e8f3e8; }
 </style>
@@ -245,7 +248,8 @@
           <div class="row">
             <span id="qTotal" class="muted"></span>
             <button id="importQ" class="ghost">📥 من امتحان قديم</button>
-            <button id="addQ">+ سؤال جديد</button>
+            <button id="addQ" class="ghost">+ سؤال جديد</button>
+            <button id="saveAll" class="okb" disabled>✅ كله محفوظ</button>
           </div>
         </div>
         <div id="qList"></div>
@@ -255,6 +259,9 @@
       <div id="etab-settings" class="hidden">
         <div class="card">
           <div class="form">
+            <label>⏰ ميعاد فتح الامتحان</label>
+            <div class="row"><input id="s_opens_at" type="datetime-local" style="width:230px"><button id="clearOpens" class="ghost sm" type="button">بدون ميعاد</button></div>
+            <div class="hint">اختياري. لو حددت ميعاد، الطالب اللي يدخل بدري بيشوف عدّاد تنازلي، وأول ما الميعاد ييجي الامتحان بيفتح عنده لوحده. ولازم الامتحان يكون "منشور" عشان يظهر للطلبة.</div>
             <label>مدة الامتحان (دقيقة)</label><input id="s_minutes" type="number" min="1" max="600" style="width:120px">
             <div class="hint">بتتطبق على اللي بيمتحنوا دلوقتي كمان. لطالب واحد استخدم "+ وقت" من المتابعة المباشرة.</div>
             <label>عدد مرات الخروج المسموحة</label><input id="s_max_leaves" type="number" min="0" max="100" style="width:120px">
@@ -382,7 +389,10 @@
     if (t === 'live') { unseen = 0; badge(); }
     if (t === 'exams') loadExams();
   }
-  function leaveEditorOk() { return !document.querySelector('.qcard.dirty') || confirm('فيه أسئلة اتعدّلت ومتحفظتش. تخرج من غير حفظ؟'); }
+  function leaveEditorOk() {
+    if (cur && isDirtyAny()) toast('📝 التعديلات اللي متحفظتش فاضلة كمسودة على الجهاز ده — افتح الامتحان واضغط "حفظ الكل"');
+    return true;
+  }
   document.querySelectorAll('#examTabs button').forEach(b => b.onclick = () => openETab(b.dataset.etab));
   function openETab(t) {
     etab = t;
@@ -534,6 +544,7 @@
       const h = el('h3', '', x.title); h.onclick = () => openExam(x.id); info.appendChild(h);
       const meta = el('div', 'row');
       meta.appendChild(el('span', 'st ' + x.status, STATUS[x.status]));
+      if (x.opens_at && new Date(x.opens_at) > new Date()) meta.appendChild(el('span', 'st draft', '⏰ يفتح ' + fmtOpen(x.opens_at)));
       meta.appendChild(el('span', 'meta', x.questionCount + ' سؤال • ' + x.totalPoints + ' درجة • ' + x.minutes + ' دقيقة • ' + x.submittedCount + ' سلّموا' + (x.activeCount ? ' • ' + x.activeCount + ' بيمتحنوا' : '')));
       info.appendChild(meta);
       c.appendChild(info);
@@ -558,7 +569,18 @@
   async function openExam(id) {
     try {
       const d = await call('questions', { examId: id });
-      cur = d.exam; questions = d.questions;
+      cur = d.exam; questions = d.questions; orderDirty = false;
+      let draft = null;
+      try { draft = JSON.parse(localStorage.getItem(draftKey()) || 'null'); } catch (e) {}
+      if (draft && draft.questions && (draft.orderDirty || draft.questions.some(q => q._dirty))) {
+        const n = draft.questions.filter(q => q._dirty).length;
+        if (confirm('عندك تعديلات على أسئلة الامتحان ده لسه متحفظتش' + (n ? ' (' + n + ' سؤال)' : '') + ' من ' +
+                    new Date(draft.at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) + '.\nترجّعها عشان تكمّل عليها؟')) {
+          const alive = new Set(questions.map(q => q.id));
+          questions = draft.questions.filter(q => !q.id || alive.has(q.id));   // سؤال اتمسح من مكان تاني مش بيرجع
+          orderDirty = !!draft.orderDirty;
+        } else { try { localStorage.removeItem(draftKey()); } catch (e) {} }
+      }
       $('eTitle').value = cur.title; $('eStatus').value = cur.status;
       openTab('exam'); openETab('questions');
       renderQuestions();
@@ -576,7 +598,8 @@
   function renderSummary() {
     const act = questions.filter(q => q.active);
     const tot = act.reduce((a, q) => a + Number(q.points || 0), 0);
-    $('eSummary').textContent = act.length + ' سؤال • الدرجة الكلية ' + tot + ' • ' + cur.minutes + ' دقيقة';
+    $('eSummary').textContent = act.length + ' سؤال • الدرجة الكلية ' + tot + ' • ' + cur.minutes + ' دقيقة' +
+      (cur.opens_at && new Date(cur.opens_at) > new Date() ? ' • ⏰ يفتح ' + fmtOpen(cur.opens_at) : '');
     $('qTotal').textContent = act.length + ' سؤال • ' + tot + ' درجة';
   }
 
@@ -642,33 +665,106 @@
     return t;
   }
 
+  /* ---------- حالة التعديل: كل سؤال شايل تعديلاته (q._st) لحد ما تدوس "حفظ الكل" ---------- */
+  let orderDirty = false, draftTimer = null;
+  function ensureSt(q) {
+    if (q._st) return q._st;
+    const st = { type: q.type || 'single', text: q.text || '', image: q.image || null, points: q.points == null ? 1 : q.points, active: q.active !== false,
+                 choices: (q.choices || []).map(c => ({ text: c.text || '', image: c.image || null })), marks: [], textAnswers: [] };
+    if (st.type === 'text') st.textAnswers = (q.answer || []).map(String); else st.marks = (q.answer || []).map(Number);
+    if (st.type !== 'text' && st.choices.length < 2) while (st.choices.length < 3) st.choices.push({ text: '', image: null });
+    q._st = st;
+    return st;
+  }
+  const dirtyCount = () => questions.filter(q => q._dirty).length;
+  const isDirtyAny = () => orderDirty || dirtyCount() > 0;
+  function updateSaveBar() {
+    const n = dirtyCount();
+    const b = $('saveAll');
+    b.disabled = !isDirtyAny();
+    b.textContent = isDirtyAny() ? '💾 حفظ الكل' + (n ? ' (' + n + ')' : '') : '✅ كله محفوظ';
+    b.classList.toggle('pulse', isDirtyAny());
+  }
+  const draftKey = () => 'qdraft_' + cur.id;
+  function saveDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      try {
+        if (!cur) return;
+        if (!isDirtyAny()) { localStorage.removeItem(draftKey()); return; }
+        localStorage.setItem(draftKey(), JSON.stringify({ at: Date.now(), orderDirty, questions: questions.map(q => { const x = Object.assign({}, q); delete x._err; return x; }) }));
+      } catch (e) {}
+    }, 400);
+  }
+  function markDirty(q) { q._dirty = true; updateSaveBar(); saveDraft(); }
+
+  function bodyFor(q) {
+    const st = ensureSt(q);
+    const body = { id: q.id, exam_id: cur.id, text: st.text, image: st.image, type: st.type, points: st.points, active: st.active };
+    if (st.type === 'text') { body.answer = st.textAnswers.map(a => a.trim()).filter(Boolean); body.choices = []; }
+    else { body.choices = st.choices; body.answer = st.marks.slice(); }
+    return body;
+  }
+  async function saveOne(q) {
+    const d = await call('saveQuestion', { question: bodyFor(q) });
+    const wasNew = !q.id;
+    questions[questions.indexOf(q)] = d.question;
+    return wasNew;
+  }
+
+  // 💾 حفظ الكل: بيحفظ كل الأسئلة المتعدّلة والجديدة، وبعدين الترتيب
+  async function saveAll() {
+    const b = $('saveAll');
+    if (!isDirtyAny()) return;
+    b.disabled = true; b.textContent = '⏳ جاري الحفظ...';
+    let ok = 0, bad = 0, newSaved = false;
+    for (const q of questions.slice()) {
+      if (!q._dirty) continue;
+      try { if (await saveOne(q)) newSaved = true; ok++; }
+      catch (e) { q._err = e.message; bad++; }
+    }
+    if (orderDirty || newSaved) {
+      // الترتيب بيتحفظ للأسئلة المحفوظة دلوقتي، ولو فيه سؤال جديد لسه ناقص بيتظبط ترتيبه لما يتحفظ
+      try {
+        await call('reorderQuestions', { ids: questions.filter(q => q.id).map(q => q.id) });
+        orderDirty = questions.some(q => !q.id);
+      } catch (e) { bad++; toast('⚠️ الترتيب ما اتحفظش: ' + e.message, true); }
+    }
+    renderQuestions();
+    saveDraft();
+    if (bad) {
+      toast('⚠️ اتحفظ ' + ok + ' سؤال، و ' + bad + ' محتاجين تصليح (متعلّمين بالأحمر)', true);
+      const first = document.querySelector('.qcard .err:not(:empty)');
+      if (first) first.closest('.qcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else toast('✅ كله اتحفظ' + (ok ? ' (' + ok + ' سؤال)' : ''));
+  }
+
   function renderQuestions() {
     const box = $('qList'); box.innerHTML = '';
     questions.forEach((q, i) => box.appendChild(qEditor(q, i)));
     if (!questions.length) box.appendChild(el('p', 'muted center', 'مفيش أسئلة لسه. اضغط "+ سؤال جديد" أو "📥 من امتحان قديم".'));
     renderSummary();
+    updateSaveBar();
   }
   function addQuestion() {
-    questions.push({ id: null, text: '', image: null, type: 'single', choices: [{ text: '' }, { text: '' }, { text: '' }], answer: [], points: 1, active: true, _new: true });
+    const q = { id: null, text: '', image: null, type: 'single', choices: [{ text: '' }, { text: '' }, { text: '' }], answer: [], points: 1, active: true };
+    ensureSt(q);
+    questions.push(q);
+    markDirty(q);
     renderQuestions();
     const last = $('qList').lastChild; last.scrollIntoView({ behavior: 'smooth', block: 'center' }); last.querySelector('textarea').focus();
   }
   $('addQ').onclick = addQuestion; $('addQ2').onclick = addQuestion;
 
   function qEditor(q, i) {
-    // نسخة قابلة للتعديل من السؤال
-    const st = { type: q.type, text: q.text, image: q.image, points: q.points, active: q.active !== false,
-                 choices: (q.choices || []).map(c => ({ text: c.text || '', image: c.image || null })),
-                 answer: (q.answer || []).slice() };
-    if (st.type !== 'text' && st.choices.length < 2) while (st.choices.length < 3) st.choices.push({ text: '' });
-    let textAnswers = st.type === 'text' ? st.answer.map(String) : [];
-    let marks = new Set(st.type !== 'text' ? st.answer.map(Number) : []);
-
-    const card = el('div', 'qcard' + (st.active ? '' : ' off') + (q._new ? ' dirty' : ''));
-    const dirty = () => { card.classList.add('dirty'); msg.textContent = ''; preview(); };
+    const st = ensureSt(q);
+    const marks = () => new Set(st.marks);
+    const card = el('div', 'qcard' + (st.active ? '' : ' off') + (q._dirty ? ' dirty' : ''));
+    const dirty = () => { card.classList.add('dirty'); msg.textContent = ''; q._err = ''; markDirty(q); preview(); };
 
     const head = el('div', 'qhead');
     head.appendChild(el('span', 'qnum', String(i + 1)));
+    if (!q.id) head.appendChild(el('span', 'tag-new', 'جديد'));
     const seg = el('div', 'seg'), segBtns = {};
     ['single', 'multi', 'text'].forEach(t => { const b = el('button', '', TYPE[t]); b.onclick = () => { setType(t); dirty(); }; segBtns[t] = b; seg.appendChild(b); });
     head.appendChild(seg);
@@ -676,13 +772,13 @@
     const pts = el('input'); pts.type = 'number'; pts.min = 0; pts.step = '0.5'; pts.value = st.points; pts.style.width = '75px'; pts.oninput = () => { st.points = pts.value; dirty(); };
     head.appendChild(pts);
     const actL = el('label', 'row muted'); const act = el('input'); act.type = 'checkbox'; act.className = 'switch'; act.checked = st.active;
-    act.onchange = () => { st.active = act.checked; dirty(); };
+    act.onchange = () => { st.active = act.checked; card.classList.toggle('off', !st.active); dirty(); };
     actL.append(act, document.createTextNode('ظاهر'));
     head.appendChild(actL);
     head.appendChild(el('span')).style.flex = '1';
     const up = el('button', 'ghost sm', '↑'), down = el('button', 'ghost sm', '↓');
-    const save = el('button', 'sm', '💾 حفظ'), del = el('button', 'danger sm', 'حذف');
-    head.append(up, down, save, del);
+    const del = el('button', 'danger sm', 'حذف');
+    head.append(up, down, del);
     card.appendChild(head);
 
     const text = el('textarea'); text.dir = 'auto'; text.placeholder = 'نص السؤال'; text.value = st.text; text.rows = 2;
@@ -703,17 +799,19 @@
     const chBox = el('div', 'chs');
     card.appendChild(chBox);
     const addCh = el('button', 'ghost sm', '+ اختيار'); addCh.style.marginTop = '6px';
-    addCh.onclick = () => { if (st.choices.length >= 10) return; st.choices.push({ text: '' }); renderChoices(); dirty(); };
+    addCh.onclick = () => { if (st.choices.length >= 10) return; st.choices.push({ text: '', image: null }); renderChoices(); dirty(); };
     card.appendChild(addCh);
     function renderChoices() {
       chBox.innerHTML = '';
       const gname = 'g' + Math.random().toString(36).slice(2);
+      const m = marks();
       st.choices.forEach((c, k) => {
         const n = k + 1;
-        const row = el('div', 'ch' + (marks.has(n) ? ' right' : ''));
-        const lab = el('label'); const r = el('input'); r.type = st.type === 'multi' ? 'checkbox' : 'radio'; r.name = gname; r.checked = marks.has(n);
+        const row = el('div', 'ch' + (m.has(n) ? ' right' : ''));
+        const lab = el('label'); const r = el('input'); r.type = st.type === 'multi' ? 'checkbox' : 'radio'; r.name = gname; r.checked = m.has(n);
         r.onchange = () => {
-          if (st.type === 'single') marks = new Set([n]); else { if (r.checked) marks.add(n); else marks.delete(n); }
+          if (st.type === 'single') st.marks = [n];
+          else st.marks = r.checked ? [...new Set(st.marks.concat(n))] : st.marks.filter(x => x !== n);
           renderChoices(); dirty();
         };
         lab.append(r, document.createTextNode('صح'));
@@ -730,7 +828,7 @@
         const rm = el('button', 'ghost sm', '✕'); rm.title = 'شيل الاختيار';
         rm.onclick = () => {
           st.choices.splice(k, 1);
-          marks = new Set([...marks].filter(x => x !== n).map(x => (x > n ? x - 1 : x)));
+          st.marks = st.marks.filter(x => x !== n).map(x => (x > n ? x - 1 : x));
           renderChoices(); dirty();
         };
         row.appendChild(rm);
@@ -741,21 +839,21 @@
     // الإجابة المكتوبة
     const ansWrap = el('div'); ansWrap.style.marginTop = '8px';
     ansWrap.appendChild(el('div', 'tiny', 'الإجابات المقبولة (كل إجابة في سطر). التصحيح بيتجاهل فرق الهمزات والتاء المربوطة والمسافات.'));
-    const ans = el('textarea'); ans.dir = 'auto'; ans.rows = 2; ans.placeholder = 'الإجابة الصحيحة'; ans.value = textAnswers.join('\n');
-    ans.oninput = () => { textAnswers = ans.value.split('\n'); dirty(); };
+    const ans = el('textarea'); ans.dir = 'auto'; ans.rows = 2; ans.placeholder = 'الإجابة الصحيحة'; ans.value = st.textAnswers.join('\n');
+    ans.oninput = () => { st.textAnswers = ans.value.split('\n'); dirty(); };
     ansWrap.appendChild(ans);
     card.appendChild(ansWrap);
 
     const prev = el('div', 'prev'); card.appendChild(prev);
-    const msg = el('div', 'err'); card.appendChild(msg);
+    const msg = el('div', 'err', q._err || ''); card.appendChild(msg);
 
     function setType(t) {
-      if (t === 'single' && marks.size > 1) marks = new Set([Math.min(...marks)]);
+      if (t === 'single' && st.marks.length > 1) st.marks = [Math.min(...st.marks)];
       st.type = t;
       Object.entries(segBtns).forEach(([k, b]) => b.classList.toggle('on', k === t));
       chBox.classList.toggle('hidden', t === 'text'); addCh.classList.toggle('hidden', t === 'text');
       ansWrap.classList.toggle('hidden', t !== 'text');
-      if (t !== 'text' && st.choices.length < 2) { while (st.choices.length < 3) st.choices.push({ text: '' }); }
+      if (t !== 'text' && st.choices.length < 2) { while (st.choices.length < 3) st.choices.push({ text: '', image: null }); }
       renderChoices(); preview();
     }
     function preview() {
@@ -763,44 +861,37 @@
       prev.appendChild(el('span', 'muted', 'معاينة: '));
       richText(prev, st.text || (st.image ? '' : '…'));
       prev.appendChild(el('br'));
+      const m = marks();
       if (st.type === 'text') {
-        textAnswers.filter(a => a.trim()).forEach(a => { const o = el('span', 'opt ok'); richText(o, a); prev.appendChild(o); });
+        st.textAnswers.filter(a => a.trim()).forEach(a => { const o = el('span', 'opt ok'); richText(o, a); prev.appendChild(o); });
       } else {
-        st.choices.forEach((c, k) => { if (!c.text.trim() && !c.image) return; const o = el('span', 'opt' + (marks.has(k + 1) ? ' ok' : '')); richText(o, c.text || '[صورة]'); prev.appendChild(o); });
+        st.choices.forEach((c, k) => { if (!c.text.trim() && !c.image) return; const o = el('span', 'opt' + (m.has(k + 1) ? ' ok' : '')); richText(o, c.text || '[صورة]'); prev.appendChild(o); });
       }
     }
     setType(st.type);
 
-    save.onclick = async () => {
-      const body = { id: q.id, exam_id: cur.id, text: st.text, image: st.image, type: st.type, points: st.points, active: st.active };
-      if (st.type === 'text') { body.answer = textAnswers.map(a => a.trim()).filter(Boolean); body.choices = []; }
-      else { body.choices = st.choices; body.answer = [...marks]; }
-      save.disabled = true;
-      try {
-        const d = await call('saveQuestion', { question: body });
-        questions[questions.indexOf(q)] = d.question;
-        card.replaceWith(qEditor(d.question, i));
-        renderSummary();
-        toast('✅ السؤال ' + (i + 1) + ' اتحفظ');
-      } catch (e) { msg.textContent = e.message; }
-      save.disabled = false;
-    };
     del.onclick = async () => {
-      if (q.id && !confirm('حذف السؤال ' + (i + 1) + '؟')) return;
-      try { if (q.id) await call('deleteQuestion', { id: q.id }); questions.splice(questions.indexOf(q), 1); renderQuestions(); } catch (e) { fail(e); }
+      if (q.id && !confirm('حذف السؤال ' + (i + 1) + ' نهائي؟')) return;
+      try {
+        if (q.id) await call('deleteQuestion', { id: q.id });
+        questions.splice(questions.indexOf(q), 1);
+        renderQuestions(); saveDraft();
+      } catch (e) { fail(e); }
     };
-    const move = async d => {
+    // الترتيب بيتغيّر هنا بس، وبيتحفظ مع "حفظ الكل"
+    const move = d => {
       const j = i + d; if (j < 0 || j >= questions.length) return;
-      if (questions.some(x => !x.id)) return toast('احفظ الأسئلة الجديدة الأول');
-      if (document.querySelector('.qcard.dirty') && !confirm('فيه تعديلات متحفظتش وهتضيع لو رتّبت دلوقتي. تكمّل؟')) return;
       [questions[i], questions[j]] = [questions[j], questions[i]];
-      renderQuestions();
-      try { await call('reorderQuestions', { ids: questions.map(x => x.id) }); } catch (e) { fail(e); }
+      orderDirty = true;
+      renderQuestions(); saveDraft();
+      const c = $('qList').children[j]; if (c) c.scrollIntoView({ block: 'nearest' });
     };
     up.onclick = () => move(-1); down.onclick = () => move(1);
     return card;
   }
-  window.addEventListener('beforeunload', e => { if (document.querySelector('.qcard.dirty')) { e.preventDefault(); e.returnValue = ''; } });
+  $('saveAll').onclick = saveAll;
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && tab === 'exam') { e.preventDefault(); saveAll(); } });
+  window.addEventListener('beforeunload', e => { if (cur && isDirtyAny()) { e.preventDefault(); e.returnValue = ''; } });
 
   /* ---------- استيراد أسئلة من امتحان قديم ---------- */
   let impQs = [], impSel = new Set();
@@ -855,21 +946,43 @@
       const ids = impQs.filter(q => impSel.has(q.id)).map(q => q.id);
       const d = await call('copyQuestions', { ids, toExamId: cur.id });
       $('importModal').classList.add('hidden');
-      await openExam(cur.id);
+      // نضيف الأسئلة الجديدة في الآخر من غير ما نلمس التعديلات اللي لسه متحفظتش
+      const fresh = (await call('questions', { examId: cur.id })).questions;
+      const have = new Set(questions.filter(q => q.id).map(q => q.id));
+      fresh.filter(q => !have.has(q.id)).forEach(q => questions.push(q));
+      if (questions.some(q => !q.id)) orderDirty = true;
+      renderQuestions(); saveDraft();
+      $('qList').lastChild && $('qList').lastChild.scrollIntoView({ behavior: 'smooth', block: 'center' });
       toast('✅ اتضاف ' + d.added + ' سؤال');
     } catch (e) { fail(e); }
   };
 
   /* ---------- الإعدادات ---------- */
   const SKEYS = ['minutes', 'max_leaves', 'shuffle', 'show_score', 'show_review', 'review_show_correct', 'grace_seconds'];
+  // ميعاد الفتح: التخزين UTC، والعرض والإدخال بتوقيت جهاز الأدمن
+  const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+  const fmtOpen = iso => new Date(iso).toLocaleString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
   function fillSettings() {
     SKEYS.forEach(k => { const f = $('s_' + k); if (f.type === 'checkbox') f.checked = !!cur[k]; else f.value = cur[k]; });
+    $('s_opens_at').value = toLocalInput(cur.opens_at);
     $('settingsMsg').textContent = '';
   }
+  $('clearOpens').onclick = () => { $('s_opens_at').value = ''; };
   $('saveSettings').onclick = async () => {
     const exam = { id: cur.id };
     SKEYS.forEach(k => { const f = $('s_' + k); exam[k] = f.type === 'checkbox' ? f.checked : f.value; });
-    try { const d = await call('saveExam', { exam }); cur = d.exam; fillSettings(); renderSummary(); $('settingsMsg').textContent = '✅ اتحفظ'; toast('✅ الإعدادات اتحفظت'); }
+    const ov = $('s_opens_at').value;
+    exam.opens_at = ov ? new Date(ov).toISOString() : null;
+    if (ov && new Date(ov).getTime() > Date.now() && cur.status !== 'published' &&
+        confirm('الامتحان لسه "' + (cur.status === 'draft' ? 'مسودة' : 'مقفول') + '". تنشره دلوقتي عشان الطلبة يشوفوا العدّاد التنازلي؟')) {
+      exam.status = 'published';
+    }
+    try {
+      const d = await call('saveExam', { exam }); cur = d.exam; $('eStatus').value = cur.status; fillSettings(); renderSummary();
+      $('settingsMsg').textContent = '✅ اتحفظ';
+      toast('✅ الإعدادات اتحفظت' + (cur.opens_at && new Date(cur.opens_at) > new Date() ? ' — الامتحان هيفتح ' + fmtOpen(cur.opens_at) : ''));
+    }
     catch (e) { $('settingsMsg').textContent = e.message; }
   };
   $('dupExam').onclick = async () => {
@@ -965,7 +1078,7 @@
     return { bytes, width: bmp.width, height: bmp.height, ext };
   }
   async function exportWord(withAnswers) {
-    if (document.querySelector('.qcard.dirty')) toast('⚠️ فيه أسئلة متحفظتش، الملف هيطلع بالنسخة المحفوظة', true);
+    if (isDirtyAny()) toast('⚠️ فيه أسئلة متحفظتش، الملف هيطلع بالنسخة المحفوظة. اضغط "حفظ الكل" الأول', true);
     try {
       const d = await call('questions', { examId: cur.id });
       const qs = d.questions.filter(q => q.active);

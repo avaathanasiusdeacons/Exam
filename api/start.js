@@ -4,6 +4,12 @@ const { db, getExam, readQuestions, examPayload, handler, UserError, nameKey, sh
 module.exports = handler(async ({ name, examId }) => {
   const exam = await getExam(examId);
   if (!exam || exam.status !== 'published') throw new UserError('الامتحان ده مش متاح دلوقتي.');
+  // ميعاد الفتح: قبله محدش يقدر يبدأ (الطالب بيشوف عدّاد تنازلي لحد المعاد)
+  if (exam.opens_at && Date.now() < new Date(exam.opens_at).getTime()) {
+    const e = new UserError('الامتحان لسه ما فتحش.');
+    e.notYet = true;
+    throw e;
+  }
   name = String(name || '').trim().replace(/\s+/g, ' ');
   if (name.length < 3) throw new UserError('من فضلك اكتب اسمك بالكامل.');
   if (name.length > 100) throw new UserError('الاسم طويل جدًا.');

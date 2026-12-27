@@ -20,6 +20,7 @@ module.exports = handler(async ({ token, answers, event }) => {
   }
 
   const patch = { last_seen: new Date().toISOString() };
+  if (sess.reclaim) patch.reclaim = false;   // رجع من جهازه: محدش تاني يقدر يدخل باسمه
   // الطالب باعت الإجابات بترتيبه هو ← بتتحفظ بالترتيب الأصلي
   if (Array.isArray(answers)) patch.answers = toCanonical(sanitizeAnswers(answers), permFor(sess, qs), qs.length);
   const type = EVENTS[event];

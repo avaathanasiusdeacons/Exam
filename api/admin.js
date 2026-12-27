@@ -289,7 +289,7 @@ const actions = {
       await db('sessions?token=eq.' + enc(sess.token), {
         method: 'PATCH',
         body: { submitted_at: null, score: null, total: null, duration_min: null, notes: null, answer_log: null,
-                leaves: 0, deadline: new Date(now + add).toISOString() }
+                leaves: 0, deadline: new Date(now + add).toISOString(), reclaim: true }
       });
       const mins = Math.floor(add / 60000), secs = Math.round((add % 60000) / 1000);
       await logEvent(sess, 'reopen', (mode === 'remaining' ? 'بالوقت اللي كان فاضله: ' : '') + mins + ' د' + (secs ? ' ' + secs + ' ث' : '') +
@@ -321,6 +321,37 @@ const actions = {
     const n = toInt(upTo, 0, Number.MAX_SAFE_INTEGER, 0);
     if (n) await db('events?id=lte.' + n, { method: 'DELETE' });
     return { ok: true };
+  },
+
+  // إعادة تصحيح: بيحسب درجات كل اللي سلّموا من جديد على الإجابات الصحيحة والدرجات الحالية
+  // (مفيد لو صلّحت إجابة صحيحة أو غيّرت درجة سؤال بعد ما الطلبة امتحنوا)
+  // dryRun = بيقولك بس كام طالب درجته هتتغيّر من غير ما يغيّر حاجة
+  async regrade({ examId, dryRun }) {
+    const e = await examOrFail(examId);
+    const [rows, qs] = await Promise.all([
+      db('sessions?exam_id=eq.' + e.id + '&submitted_at=not.is.null&select=token,name,score,total,answers,answer_log'),
+      readQuestions(e.id)
+    ]);
+    const changes = [];
+    for (const r of rows) {
+      const g = grade(qs, r.answers || []);
+      const log = g.log.join('\n');
+      if (Number(r.score) !== g.score || Number(r.total) !== g.total || r.answer_log !== log) {
+        changes.push({ token: r.token, name: r.name, from: Number(r.score), to: g.score, total: g.total, log });
+      }
+    }
+    if (!dryRun) {
+      for (const c of changes) {
+        await db('sessions?token=eq.' + enc(c.token), { method: 'PATCH', body: { score: c.to, total: c.total, answer_log: c.log } });
+      }
+    }
+    return {
+      submitted: rows.length,
+      changed: changes.length,
+      raised: changes.filter(c => c.to > c.from).length,
+      lowered: changes.filter(c => c.to < c.from).length,
+      sample: changes.slice(0, 10).map(c => ({ name: c.name, from: c.from, to: c.to, total: c.total }))
+    };
   },
 
   async deleteSession({ token }) {

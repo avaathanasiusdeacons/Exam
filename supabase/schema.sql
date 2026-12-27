@@ -19,6 +19,8 @@ create table if not exists public.exams (
   position            int     not null default 0,
   created_at          timestamptz not null default now()
 );
+alter table public.exams add column if not exists shuffle boolean not null default true;  -- ترتيب الأسئلة مختلف لكل طالب
+alter table public.exams add column if not exists opens_at timestamptz;                   -- ميعاد فتح الامتحان (اختياري)
 
 -- 2) الصور (أسئلة واختيارات) — بتتخزن هنا وبتتعرض من /api/img
 create table if not exists public.images (
@@ -69,6 +71,8 @@ alter table public.sessions add column if not exists exam_id   bigint references
 alter table public.sessions add column if not exists name_key  text;
 alter table public.sessions add column if not exists deadline  timestamptz;
 alter table public.sessions add column if not exists last_seen timestamptz;
+alter table public.sessions add column if not exists q_order   jsonb;   -- ترتيب الأسئلة اللي ظهر للطالب ده (أرقام الأسئلة)
+alter table public.sessions add column if not exists reclaim   boolean not null default false;  -- المدرس رجّعه: يقدر يدخل بنفس اسمه من أي جهاز
 create index if not exists sessions_submitted_idx on public.sessions (submitted_at desc);
 create index if not exists sessions_exam_idx on public.sessions (exam_id);
 

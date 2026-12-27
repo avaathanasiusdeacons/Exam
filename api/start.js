@@ -1,5 +1,5 @@
 // الطالب اختار امتحان وضغط "ابدأ": بنسجّل وقت البدء على السيرفر
-const { db, getExam, readQuestions, examPayload, handler, UserError, nameKey, shuffledIds } = require('./_lib');
+const { db, enc, getExam, readQuestions, examPayload, logEvent, handler, UserError, nameKey, shuffledIds } = require('./_lib');
 
 module.exports = handler(async ({ name, examId }) => {
   const exam = await getExam(examId);
@@ -18,6 +18,15 @@ module.exports = handler(async ({ name, examId }) => {
 
   const qs = await readQuestions(exam.id);
   if (!qs.length) throw new UserError('الامتحان ده لسه مفيهوش أسئلة.');
+
+  // الطالب ده المدرس رجّعه للامتحان؟ يدخل بنفس اسمه من أي جهاز ويكمّل بإجاباته القديمة
+  // (بيتاخد مرة واحدة بس، عشان محدش تاني يقدر يدخل باسمه بعد كده)
+  const claimed = await db('sessions?exam_id=eq.' + exam.id + '&name_key=eq.' + enc(key) + '&reclaim=is.true&submitted_at=is.null',
+    { method: 'PATCH', body: { reclaim: false }, prefer: 'return=representation' });
+  if (claimed && claimed.length) {
+    await logEvent(claimed[0], 'back', 'دخل تاني بعد ما اترجّع للامتحان');
+    return Object.assign(examPayload(claimed[0], exam, qs), { reclaimed: true });
+  }
 
   let rows;
   try {

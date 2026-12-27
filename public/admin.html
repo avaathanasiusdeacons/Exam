@@ -288,6 +288,7 @@
             <div class="row"><b>النتائج</b> <span id="resSummary" class="muted"></span></div>
             <div class="row">
               <input id="search" class="search" placeholder="بحث بالاسم">
+              <button id="regradeBtn" class="blue sm">🔄 إعادة تصحيح</button>
               <button id="refreshRes" class="ghost sm">↻ تحديث</button>
             </div>
           </div>
@@ -737,6 +738,7 @@
       const first = document.querySelector('.qcard .err:not(:empty)');
       if (first) first.closest('.qcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
     } else toast('✅ كله اتحفظ' + (ok ? ' (' + ok + ' سؤال)' : ''));
+    if (ok) regrade(true);   // لو فيه طلبة سلّموا ودرجاتهم هتتغيّر بالتعديل ده، بنسألك تصحّح
   }
 
   function renderQuestions() {
@@ -993,6 +995,28 @@
     if (t !== 'حذف') return;
     try { await call('deleteExam', { id: cur.id }); cur = null; openTab('exams'); toast('🗑 الامتحان اتمسح'); } catch (e) { fail(e); }
   };
+
+  /* ---------- إعادة التصحيح ---------- */
+  // لو صلّحت إجابة صحيحة أو درجة سؤال بعد ما الطلبة سلّموا: بنحسب الدرجات من جديد
+  async function regrade(askFirst) {
+    try {
+      const d = await call('regrade', { examId: cur.id, dryRun: true });
+      if (!d.changed) {
+        if (!askFirst) toast('✅ كل الدرجات مظبوطة على الإجابات الحالية (' + d.submitted + ' طالب)');
+        return;
+      }
+      const lines = d.sample.map(c => '• ' + c.name + ': ' + c.from + ' ← ' + c.to + ' / ' + c.total).join('\n');
+      const msg = (askFirst ? 'الامتحان ده فيه طلبة سلّموا، والتعديل اللي عملته بيغيّر درجاتهم.\n\n' : '') +
+        'إعادة التصحيح هتغيّر درجات ' + d.changed + ' طالب من ' + d.submitted +
+        (d.raised ? ' (' + d.raised + ' هتزيد' : ' (') + (d.lowered ? (d.raised ? '، ' : '') + d.lowered + ' هتقل' : '') + '):\n' + lines +
+        (d.changed > d.sample.length ? '\n…' : '') + '\n\nأصحّح دلوقتي؟';
+      if (!confirm(msg)) return;
+      const r = await call('regrade', { examId: cur.id });
+      toast('🔄 اتصحّح تاني: اتغيّرت درجات ' + r.changed + ' طالب');
+      if (etab === 'results') await loadResults();
+    } catch (e) { fail(e); }
+  }
+  $('regradeBtn').onclick = () => regrade(false);
 
   /* ---------- النتائج ---------- */
   async function loadResults() {

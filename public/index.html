@@ -223,7 +223,7 @@
   /* ---------- الاتصال بالسيرفر (أو وضع المعاينة) ---------- */
   const isLive = location.protocol === 'http:' || location.protocol === 'https:';
   const ROUTES = {
-    listExams: () => ['exams', {}],
+    listExams: () => ['exams', { name: store.get(K_NAME) || '' }],
     startExam: (examId, name) => ['start', { examId, name }],
     resumeExam: token => ['resume', { token }],
     submitExam: (token, answers) => ['submit', { token, answers }],
@@ -438,6 +438,12 @@
         item.appendChild(b);
         box.appendChild(item);
       });
+      // المدرس رجّع الطالب ده لامتحان؟ يدخله على طول (من أي جهاز، بنفس اسمه)
+      const back = exams.find(x => x.reopened);
+      if (back) {
+        toast('⏱ المدرس رجّعك للامتحان');
+        return enterExam(back, tokens[back.id], el('button'));
+      }
       clearInterval(listTimer);
       if (waiting.length) listTimer = setInterval(() => {
         waiting.forEach(w => {
